@@ -1,0 +1,150 @@
+import streamlit as st
+import feedparser
+import pandas as pd
+from sklearn.feature_extraction.text import TfidfVectorizer
+from wordcloud import WordCloud
+import matplotlib.pyplot as plt
+
+# ----------------------------------------
+# Page config
+# ----------------------------------------
+st.set_page_config(
+    page_title="Social Media Big Data Analyzer",
+    page_icon="📊",
+    layout="wide",
+)
+
+# ----------------------------------------
+# Custom style (minimal + modern)
+# ----------------------------------------
+st.markdown("""
+<style>
+    .main { padding: 1.5rem 2rem !important; }
+    .header { font-size: 2.4rem; font-weight: 800; }
+    .sub { color:#64748b; margin-top:-8px; }
+    .card {
+        padding: 1rem 1.25rem;
+        border-radius: 14px;
+        background: #f8fafc;
+        border: 1px solid #e5e7eb;
+    }
+    .metric { font-size: 1.7rem; font-weight: 700; }
+</style>
+""", unsafe_allow_html=True)
+
+st.markdown("<div class='header'>📊 Social Media Big Data Analyzer</div>", unsafe_allow_html=True)
+st.markdown("<div class='sub'>Discover what people are talking about — instantly.</div>", unsafe_allow_html=True)
+st.write("")
+
+# ----------------------------------------
+# Sidebar controls
+# ----------------------------------------
+st.sidebar.header("🔎 Topic Selector")
+
+preset = st.sidebar.selectbox(
+    "Choose a trending topic",
+    ["election", "technology", "AI", "cricket", "crypto", "movies", "education", "gaming", "health", "climate"],
+)
+
+custom = st.sidebar.text_input("Or type your own topic", "")
+topic = custom.strip() if custom else preset
+
+st.sidebar.divider()
+go = st.sidebar.button("🚀 Analyze", use_container_width=True)
+
+# ----------------------------------------
+# Fetch data
+# ----------------------------------------
+@st.cache_data(show_spinner=False)
+def fetch_reddit(query: str):
+    url = f"https://www.reddit.com/search.rss?q={query}&sort=hot"
+    feed = feedparser.parse(url)
+    titles = [entry.title for entry in feed.entries]
+    return pd.DataFrame(titles, columns=["Post Title"])
+
+# ----------------------------------------
+# Analysis
+# ----------------------------------------
+if not go:
+    st.info("👈 Select or enter a topic in the sidebar, then click **Analyze**.")
+    st.stop()
+
+with st.spinner(f"Fetching conversations about **{topic}**…"):
+    df = fetch_reddit(topic)
+
+if df.empty:
+    st.warning("No posts found. Try a broader keyword.")
+    st.stop()
+
+# ----------------------------------------
+# Stats cards
+# ----------------------------------------
+c1, c2, c3 = st.columns(3)
+
+with c1:
+    st.markdown("<div class='card'>Topic</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='metric'>{topic.title()}</div>", unsafe_allow_html=True)
+
+with c2:
+    st.markdown("<div class='card'>Posts Analyzed</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='metric'>{len(df)}</div>", unsafe_allow_html=True)
+
+with c3:
+    st.markdown("<div class='card'>Method</div>", unsafe_allow_html=True)
+    st.markdown("<div class='metric'>TF-IDF</div>", unsafe_allow_html=True)
+
+st.write("")
+
+# ----------------------------------------
+# Tabs for UX
+# ----------------------------------------
+tab1, tab2, tab3, tab4 = st.tabs(
+    ["📋 Posts", "📈 Keyword Insights", "📊 Bar Chart", "☁️ Word Cloud"]
+)
+
+# POSTS
+with tab1:
+    st.subheader("Collected Posts")
+    st.dataframe(df, use_container_width=True, height=380)
+
+# TF-IDF
+vectorizer = TfidfVectorizer(stop_words="english")
+tfidf_matrix = vectorizer.fit_transform(df["Post Title"])
+
+scores = tfidf_matrix.sum(axis=0).A1
+words = vectorizer.get_feature_names_out()
+
+tfidf_df = (
+    pd.DataFrame({"word": words, "tfidf": scores})
+    .sort_values(by="tfidf", ascending=False)
+    .reset_index(drop=True)
+)
+
+# KEYWORD TABLE
+with tab2:
+    st.subheader("Top Keywords (TF-IDF)")
+    st.dataframe(tfidf_df.head(25), use_container_width=True)
+
+# BAR CHART
+with tab3:
+    st.subheader("Keyword Importance (Top 15)")
+    top15 = tfidf_df.head(15)
+    fig, ax = plt.subplots(figsize=(10, 5))
+    ax.barh(top15["word"][::-1], top15["tfidf"][::-1])
+    ax.set_xlabel("TF-IDF Score")
+    ax.set_ylabel("Keyword")
+    st.pyplot(fig)
+
+# WORD CLOUD
+with tab4:
+    st.subheader("Word Cloud")
+    tfidf_dict = dict(zip(tfidf_df["word"], tfidf_df["tfidf"]))
+    wc = WordCloud(width=1300, height=600, background_color="white")
+    wc = wc.generate_from_frequencies(tfidf_dict)
+
+    fig2 = plt.figure(figsize=(13, 6))
+    plt.imshow(wc, interpolation="bilinear")
+    plt.axis("off")
+    st.pyplot(fig2)
+
+st.success("Analysis complete! Try exploring another topic from the sidebar.")
